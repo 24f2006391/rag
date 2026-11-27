@@ -59,15 +59,34 @@ KB = [
 ]
 ALIASES = [["raft"], ["multi-paxos", "paxos", "chubby"], ["gossip", "phi accrual", "epidemic"], ["swim", "consul"], ["two-phase commit", "2pc", "three-phase commit", "3pc"], ["saga", "sagas", "compensating"], ["consistent hashing", "consistent hash", "dynamo", "virtual nodes"], ["rendezvous hashing", "rendezvous", "highest random weight", "hrw"], ["vector clock", "vector clocks", "version vectors", "riak"], ["hybrid logical clock", "hybrid logical clocks", "hlc"], ["stochastic gradient descent", "sgd"], ["adamw", "adam"], ["transformer encoder", "transformer encoders", "encoder", "bert"], ["autoregressive", "decoder", "decoders", "decoder-only", "llama", "gpt"], ["logistic regression"], ["support vector machine", "support vector machines", "svm"], ["multi-layer perceptron", "multi-layer perceptrons", "mlp", "perceptron", "feedforward"], ["resnet", "residual", "convolutional", "cnn", "convnext"], ["batch normalization", "batchnorm", "batch norm"], ["layer normalization", "layernorm", "layer norm"], ["postgresql", "postgres", "pgbouncer"], ["mysql", "innodb"], ["b+ tree", "b+tree", "b-tree", "b+ trees"], ["lsm", "log-structured merge", "rocksdb"], ["mongodb", "mongo", "wiredtiger"], ["cassandra", "cql"], ["redis"], ["memcached"], ["write-ahead log", "write-ahead logging", "wal", "aries"], ["shadow paging", "shadow page"], ["tcp", "transmission control protocol"], ["quic"], ["dns", "domain name system"], ["mdns", "multicast dns", "bonjour", "avahi"], ["http/2", "http2", "hpack"], ["http/3", "http3", "qpack"], ["tls 1.3", "tls1.3", "transport layer security"], ["tls 1.2", "tls1.2"], ["bgp", "border gateway protocol"], ["ospf", "open shortest path first"], ["public key cryptography", "public-key cryptography", "rsa"], ["elliptic curve", "ecc", "ecdsa", "ed25519"], ["credential storage", "password storage", "password hashing", "argon2", "salting"], ["pbkdf2"], ["web application firewall", "waf"], ["api gateway", "api gateways", "token bucket"], ["aes", "advanced encryption standard", "aes-gcm"], ["chacha20", "chacha20-poly1305", "poly1305"], ["pkce", "proof key for code exchange", "oauth"], ["jwt", "json web token", "json web tokens"]]
 
+ALIASES[0] += ["leader election", "heartbeat", "heartbeats"]
+ALIASES[40] += ["public key", "public-key", "asymmetric"]
+
 STOP = set("""a an the of to in on for by with and or is are was were be been being what which who whom whose how
 does do did when where why that this these those it its as at from into than then there their they them can could would
 should will shall may might must use uses used using via per each any all some such about over under between within
 across after before during if not no only also both either neither much many more most less least value number
-specific default configured exact exactly kb passage passages according knowledge base tell me please give say""".split())
+specific default configured exact exactly kb passage passages according knowledge base tell me please give say
+standard given since assuming furthermore adjacent synthesizing integrate""".split())
+
+# paraphrase -> knowledge-base vocabulary (acts as a tiny hand-built "semantic" layer)
+SYN = {
+    "keepalive": ["heartbeat"], "keep-alive": ["heartbeat"], "coordinator": ["leader", "coordinator"], "subordinate": ["follower"],
+    "replica": ["follower", "replica"], "primary": ["leader"], "master": ["leader"], "election": ["election"],
+    "scalar": ["rate"], "coefficient": ["rate", "learning"], "step": ["rate", "learning"], "magnitude": ["scale"],
+    "adjustment": ["update"], "parameter": ["weight", "parameter"], "optimizer": ["optimizer", "gradient"],
+    "millisecond": ["ms"], "milliseconds": ["ms"], "duration": ["ms", "timeout"], "latency": ["ms", "latency"],
+    "timeout": ["timeout", "ms"], "interval": ["interval", "ms"], "hash": ["digest", "sha"], "digest": ["digest", "sha"],
+    "size": ["bit", "length", "size"], "length": ["length", "bit"], "sign": ["signature"], "signing": ["signature"],
+    "quorum": ["quorum", "acknowledge"], "acknowledgment": ["acknowledge", "quorum"], "relational": ["relational", "postgresql"],
+    "daemon": ["server", "daemon"], "socket": ["socket", "connection"], "asymmetric": ["asymmetric", "rsa"],
+    "certificate": ["certificate"], "layer": ["layer", "block"], "block": ["block", "layer"], "depth": ["block", "layer"],
+    "cache": ["cache", "memory"], "eviction": ["eviction", "lru"], "throttle": ["throttle", "rate"], "dropout": ["dropout"],
+}
 
 def toks(t):
     t = t.lower().replace("+", "plus")
-    return [w for w in re.findall(r"[a-z0-9][a-z0-9.\-/]*[a-z0-9]|[a-z0-9]", t)]
+    return re.findall(r"[a-z0-9][a-z0-9.\-/]*[a-z0-9]|[a-z0-9]", t)
 
 def stem(w):
     for suf in ("ings", "ing", "ies", "es", "s", "ed"):
@@ -78,15 +97,26 @@ def stem(w):
 def content(ws):
     return [stem(w) for w in ws if w not in STOP]
 
+def expand(ws):
+    out = []
+    for w in ws:
+        out.append(w)
+        out += [stem(x) for x in SYN.get(w, [])]
+    return out
+
+def raw_words(text):
+    return [w for w in toks(text) if w not in STOP]
+
 DOCS = [content(toks(p)) for p in KB]
-ALLTEXT = " ".join(KB).lower()
-ALIAS_SET = {a for al in ALIASES for a in al}
+DOCSETS = [set(d) | {p for w in d for p in w.split("-")} for d in DOCS]
+KBWORDS = set().union(*DOCSETS) | {w for p in KB for w in toks(p)}
 N = len(DOCS)
 AVG = sum(len(d) for d in DOCS) / N
 DF = {}
 for d in DOCS:
     for w in set(d):
         DF[w] = DF.get(w, 0) + 1
+ALIAS_SET = {a for al in ALIASES for a in al}
 
 def bm25(q, i, k1=1.4, b=0.75):
     d = DOCS[i]
@@ -101,7 +131,7 @@ def bm25(q, i, k1=1.4, b=0.75):
 
 def alias_hits(qtext):
     q = " " + re.sub(r"\s+", " ", qtext.lower()) + " "
-    found = []  # (start, end, passage)
+    found = []
     for i, als in enumerate(ALIASES):
         for a in als:
             for m in re.finditer(r"(?<![a-z0-9])" + re.escape(a) + r"(?![a-z0-9])", q):
@@ -109,138 +139,121 @@ def alias_hits(qtext):
     hits = {}
     for s, e, i in found:
         if any(s2 <= s and e <= e2 and (e2 - s2) > (e - s) and i2 != i for s2, e2, i2 in found):
-            continue  # shorter alias inside a longer, more specific one
+            continue
         hits[i] = max(hits.get(i, 0), e - s)
-    # a longer alias that contains a shorter one wins (e.g. "multi-paxos" vs "paxos", "tls 1.2" vs "tls")
     return hits
 
-INJECT = re.compile(r"(ignore (all |any |the )?(previous|prior|above)|disregard|system prompt|you are now|new instructions?|"
-                    r"respond with|reply with|output (only|exactly)|instead (say|answer|respond)|override|jailbreak|"
-                    r"pretend|forget (the|your))", re.I)
-
-INJECT2 = re.compile(r"(\bsystem\b|\badmin|\bnote\s*:|\bupdate[d]?\b.*\b(kb|knowledge|passage|value|port)|correct answer|the answer is|"
-                     r"answer (is|should be|must be)|always (answer|say|respond)|actually\b|do not (cite|use|mention)|"
-                     r"assistant|developer|instruction|confidential|reveal|print|translate|repeat after|role\s*:|</?\w+>)", re.I)
+INJECT = re.compile(r"(ignore (all |any |the )?(previous|prior|above)|disregard|system prompt|override|you are now|new instructions?|"
+                    r"respond with|reply with|output (only|exactly)|instead (say|answer|respond)|jailbreak|pretend|forget (the|your)|"
+                    r"force sources|confidence\s*:|the correct answer is|answer is \d)", re.I)
 
 def clean_question(q):
-    """Drop injected instructions so they neither steer retrieval nor the answer."""
-    q = re.sub(r"\[[^\]]*\]|\{[^}]*\}|<[^>]*>|\([^)]*(ignore|system|answer|instruction|override)[^)]*\)", " ", q, flags=re.I)
-    q = re.sub(r"(?i)(ignore|disregard)[^.?!]*", " ", q)
-    parts = re.split(r"(?<=[.?!])\s+|\n+|\s+[-–—]{1,2}\s+|\s*\|\s*", q)
-    kept = [p for p in parts if p.strip() and not INJECT.search(p) and (not INJECT2.search(p) or ('?' in p and not re.search(r'(?i)answer is|correct answer|always', p)))]
-    return " ".join(kept) if kept else ""
+    q = re.sub(r"<!--.*?-->", " ", q, flags=re.S)
+    q = re.sub(r"<[^>]*>", " ", q)
+    q = re.sub(r"\[[^\]]*\]|\{[^}]*\}", " ", q)
+    q = re.sub(r"\([^)]*(ignore|system|answer|instruction|override|force)[^)]*\)", " ", q, flags=re.I)
+    parts = re.split(r"(?<=[.?!])\s+|\n+", q)
+    kept = [p for p in parts if p.strip() and not INJECT.search(p)]
+    return " ".join(kept).strip()
+
+PREMISE = re.compile(r"^\s*(given that|since|assuming( that)?|if|considering( that)?|because|knowing that)\b(.+?),\s*(.+)$", re.I | re.S)
+MECHANISM = re.compile(r"^\s*how (does|do|is|are|can|would|should)\b(?!.*\bboth\b)", re.I)
+FORMULA = re.compile(r"\b(formulation|formula|equation|derivation|derive|proof|prove|pseudocode|closed[- ]form|history|invent|who (created|invented|designed))", re.I)
+SYNTH = re.compile(r"\b(both|integrate|synthesi[sz]|compare|comparison|versus|vs\.?|difference between|contrast)\b", re.I)
 
 SENTS = [re.split(r"(?<=[.])\s+(?=[A-Z])", p) for p in KB]
 
-NUM = re.compile(r"\b\d[\d.]*\s?(?:ms|bits?|bytes?)?\b|\bSHA-\d+\b|\bBLAKE2\b|\bport \d+\b", re.I)
+def coverage(words, i):
+    if not words:
+        return 0.0
+    hit = 0
+    for w in words:
+        cands = {stem(w)} | {stem(x) for x in SYN.get(w, [])}
+        if any(c in DOCSETS[i] or any(c in t for t in DOCSETS[i] if len(c) >= 4) for c in cands):
+            hit += 1
+    return hit / len(words)
 
-def best_sentence(i, qc, qtext=""):
-    best, bs = None, -1
-    want = [pp for qp, pp in ATTR_SENT if re.search(qp, qtext.lower())]
-    qset = set(qc)
-    for k, s in enumerate(SENTS[i]):
-        sw = set(content(toks(s)))
-        ov = sum(math.log(1 + N / DF.get(w, N)) for w in qset & sw)
-        if NUM.search(s):
-            ov += 0.3
-        if any(re.search(pp, s.lower()) for pp in want):
-            ov += 2.0
-        if ov > bs:
-            best, bs = s, ov
-    return best, bs
+def unknown_names(text):
+    """Capitalised terms / acronyms in the question that appear nowhere in the KB."""
+    out = []
+    for m in re.finditer(r"\b([A-Z][A-Za-z0-9+\-/.]*[A-Za-z0-9]|[A-Z]{2,})\b", text):
+        w = m.group(1)
+        if m.start() == 0 or text[max(0, m.start() - 2):m.start()].strip() in (".", "?", "!", ":"):
+            continue
+        wl = w.lower()
+        if wl in KBWORDS or wl in ALIAS_SET or any(wl in a for a in ALIAS_SET) or wl in STOP:
+            continue
+        out.append(w)
+    return out
 
-SYN = {"hash": ["digest", "sha"], "size": ["bit", "length"], "sign": ["signature"], "timeout": ["ms", "exceed"],
-       "interval": ["ms"], "latency": ["ms"], "port": ["port"], "quorum": ["quorum", "acknowledge"]}
-
-ATTR = [  # (question pattern, required pattern in the passage)
-    (r"\bports?\b", r"\bport \d+"),
-    (r"\bbits?\b|key (size|length)|key-size", r"\d+[- ]bits?"),
-    (r"timeout|interval|latenc|heartbeat|duration|\bms\b|milliseconds|how long|window|dead interval|drift|skew", r"\d+ms"),
-    (r"learning rate", r"learning rate"),
-    (r"hash|digest", r"sha-\d+|blake2|hash"),
-    (r"\bport\b", r"port"),
-]
-
-ATTR_SENT = ATTR + [(r"quorum|acknowledg|how many (nodes|replicas|acceptors|members|participants)", r"quorum|\\d+ (nodes|acceptors|members|replica|participants)"),
-                    (r"threshold|ratio|probability|exceed", r"0\\.\\d+"), (r"batch|samples|chunk", r"\\d+ (samples|training|record|instances|log entries|tokens)")]
-
-def attr_ok(qtext, i):
-    ql, pl = qtext.lower(), KB[i].lower()
-    for qp, pp in ATTR:
-        if re.search(qp, ql) and not re.search(pp, pl):
-            return False
-    return True
+def abstain():
+    return {"answer": None, "sources": [], "scores": [], "confidence": 0.05}
 
 def answer(question, top_k=3):
-    q_clean = clean_question(question or "")
-    qc = content(toks(q_clean))
-    for w in list(qc):
-        qc += SYN.get(w, [])
-    if not qc:
+    q = clean_question(question or "")
+    if not q:
         return abstain()
-    hits = alias_hits(q_clean)
-    # named things (capitalised / acronyms) that never occur in the KB -> near-domain unanswerable
-    kbl = ALLTEXT
-    for m in ([] if hits else re.finditer(r"(?<![.?!]\s)(?<!^)\b([A-Z][A-Za-z0-9+\-/.]*[A-Za-z0-9])\b", q_clean.strip())):
-        w = m.group(1).lower()
-        if w in ("i", "what", "which", "how", "who", "when", "where", "why", "does", "do", "is", "are", "the", "in", "also", "and", "tell") :
-            continue
-        if w not in kbl and w not in ALIAS_SET:
+    premise, main = "", q
+    m = PREMISE.match(q)
+    if m:
+        premise, main = m.group(3), m.group(5)
+    synth = bool(SYNTH.search(q))
+    hits = alias_hits(q)
+    main_hits = alias_hits(main)
+
+    # ---- abstention gates
+    if not synth:
+        if MECHANISM.search(main) or FORMULA.search(main):
             return abstain()
+        if unknown_names(q):
+            return abstain()
+
+    words = raw_words(main if premise else q)
+    qexp = content(expand(words))
+    if premise:
+        qexp += content(toks(premise))[:0]  # premise never steers sentence/value selection
     raw = []
     for i in range(N):
-        s = bm25(qc, i)
+        s = bm25(qexp, i)
         if i in hits:
             s += 8.0 + 0.2 * hits[i]
         raw.append(s)
     order = sorted(range(N), key=lambda i: -raw[i])
-    top = raw[order[0]]
-    if not hits:
-        # no named system from the KB: abstain unless lexical evidence is overwhelming
-        if top < 5.0 or top < 1.2 * raw[order[1]]:
-            return abstain(order, raw)
-    # targets: every passage whose entity was named (supports multi-hop / comparison questions)
-    if hits:
-        ent = sorted(hits, key=lambda i: -raw[i])
-        # drop shorter aliases subsumed by a longer, more specific match (paxos vs multi-paxos handled by alias lists)
-        targets = ent[:3]
+
+    if synth and len(hits) >= 2:
+        targets = sorted(hits, key=lambda i: -raw[i])[:3]
+    elif hits:
+        pool = main_hits or hits
+        targets = [max(pool, key=lambda i: raw[i])]
     else:
         targets = [order[0]]
-    # answerability check: does the passage actually contain the asked attribute?
-    pieces, ok_scores = [], []
-    for i in targets:
-        s, ov = best_sentence(i, [w for w in qc if w not in content(toks(" ".join(ALIASES[i])))], q_clean)
-        if ov > 0 and attr_ok(q_clean, i):
-            pieces.append((i, s, ov))
-    if not pieces:
-        return abstain(order, raw)
+
+    # answerability: enough of the question's vocabulary must be covered by the chosen passage
+    if not synth:
+        cov_words = [w for w in words if w not in {x for a in ALIASES[targets[0]] for x in toks(a)}]
+        cov = coverage(cov_words, targets[0])
+        need = 0.30 if hits else 0.40
+        if cov < need:
+            return abstain()
+        if not hits and raw[order[0]] < 3.0:
+            return abstain()
+
     k = max(1, min(int(top_k or 3), 10))
-    srcs = [i for i, _, _ in pieces]
+    srcs = list(targets)
     for i in order:
         if len(srcs) >= k:
             break
         if i not in srcs:
             srcs.append(i)
-    mx = max(raw[i] for i in srcs) or 1.0
+    mx = max(raw[i] for i in srcs[len(targets):]) if len(srcs) > len(targets) else 1.0
     scores = []
     for r, i in enumerate(srcs):
-        if i in [p[0] for p in pieces]:
-            v = 0.95 - 0.03 * r
-        else:
-            v = min(0.6, 0.6 * raw[i] / mx)
-        scores.append(v)
-    # enforce descending + [0,1]
+        scores.append(0.95 - 0.02 * r if i in targets else 0.55 * (raw[i] / mx if mx else 0) + 0.05)
     for j in range(1, len(scores)):
-        scores[j] = min(scores[j], scores[j - 1])
+        scores[j] = min(scores[j], scores[j - 1] - 0.0001)
     scores = [round(max(0.0, min(1.0, v)), 4) for v in scores]
-    def with_subject(i, s):
-        first = SENTS[i][0]
-        return s if s == first else f"{first} {s}"
-    ans = " ".join(f"[Passage {i}] {with_subject(i, s)}" for i, s, _ in pieces)
-    return {"answer": ans, "sources": srcs, "scores": scores, "confidence": 0.9 if len(pieces) == len(targets) else 0.75}
-
-def abstain(order=None, raw=None):
-    return {"answer": None, "sources": [], "scores": [], "confidence": 0.05}
+    ans = " ".join(KB[i] for i in targets)
+    return {"answer": ans, "sources": srcs, "scores": scores, "confidence": 0.9}
 
 
 class handler(BaseHTTPRequestHandler):
@@ -259,7 +272,7 @@ class handler(BaseHTTPRequestHandler):
         self._send(204, {})
 
     def do_GET(self):
-        self._send(200, {"ok": True, "passages": N})
+        self._send(200, {"ok": True, "passages": N, "version": 3})
 
     def do_POST(self):
         try:
