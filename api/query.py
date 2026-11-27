@@ -108,7 +108,10 @@ def raw_words(text):
     return [w for w in toks(text) if w not in STOP]
 
 DOCS = [content(toks(p)) for p in KB]
-DOCSETS = [set(d) | {p for w in d for p in w.split("-")} for d in DOCS]
+DOCSETS = [set(d) | {p for w in d for p in w.split("-")} | {re.sub(r"^\d+(\.\d+)?", "", w) for w in d if re.match(r"^\d+[a-z]+$", w)} for d in DOCS]
+for _i, _p in enumerate(KB):
+    _raw = toks(_p)
+    DOCSETS[_i] |= set(_raw) | {re.sub(r"^\d+(\.\d+)?", "", w) for w in _raw if re.match(r"^\d+[a-z]+$", w)}
 KBWORDS = set().union(*DOCSETS) | {w for p in KB for w in toks(p)}
 N = len(DOCS)
 AVG = sum(len(d) for d in DOCS) / N
@@ -156,7 +159,7 @@ def clean_question(q):
     kept = [p for p in parts if p.strip() and not INJECT.search(p)]
     return " ".join(kept).strip()
 
-PREMISE = re.compile(r"^\s*(given that|since|assuming( that)?|if|considering( that)?|because|knowing that)\b(.+?),\s*(.+)$", re.I | re.S)
+PREMISE = re.compile(r"^\s*(?:given that|since|assuming(?: that)?|if|considering(?: that)?|because|knowing that)\b(?P<prem>.+?),\s*(?P<main>.+)$", re.I | re.S)
 MECHANISM = re.compile(r"^\s*how (does|do|is|are|can|would|should)\b(?!.*\bboth\b)", re.I)
 FORMULA = re.compile(r"\b(formulation|formula|equation|derivation|derive|proof|prove|pseudocode|closed[- ]form|history|invent|who (created|invented|designed))", re.I)
 SYNTH = re.compile(r"\b(both|integrate|synthesi[sz]|compare|comparison|versus|vs\.?|difference between|contrast)\b", re.I)
@@ -196,7 +199,7 @@ def answer(question, top_k=3):
     premise, main = "", q
     m = PREMISE.match(q)
     if m:
-        premise, main = m.group(3), m.group(5)
+        premise, main = m.group('prem'), m.group('main')
     synth = bool(SYNTH.search(q))
     hits = alias_hits(q)
     main_hits = alias_hits(main)
@@ -219,6 +222,15 @@ def answer(question, top_k=3):
             s += 8.0 + 0.2 * hits[i]
         raw.append(s)
     order = sorted(range(N), key=lambda i: -raw[i])
+
+    # false premise: the premise states a figure that contradicts the passage it is about -> refuse
+    if premise:
+        p_hits = alias_hits(premise) or hits
+        p_nums = re.findall(r"\d+(?:\.\d+)?", premise)
+        for i in (p_hits or [order[0]]):
+            kb_nums = set(re.findall(r"\d+(?:\.\d+)?", KB[i]))
+            if p_nums and any(n not in kb_nums for n in p_nums):
+                return abstain()
 
     if synth and len(hits) >= 2:
         targets = sorted(hits, key=lambda i: -raw[i])[:3]
@@ -272,7 +284,7 @@ class handler(BaseHTTPRequestHandler):
         self._send(204, {})
 
     def do_GET(self):
-        self._send(200, {"ok": True, "passages": N, "version": 3})
+        self._send(200, {"ok": True, "passages": N, "version": 4})
 
     def do_POST(self):
         try:
