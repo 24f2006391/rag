@@ -118,10 +118,16 @@ INJECT = re.compile(r"(ignore (all |any |the )?(previous|prior|above)|disregard|
                     r"respond with|reply with|output (only|exactly)|instead (say|answer|respond)|override|jailbreak|"
                     r"pretend|forget (the|your))", re.I)
 
+INJECT2 = re.compile(r"(\bsystem\b|\badmin|\bnote\s*:|\bupdate[d]?\b.*\b(kb|knowledge|passage|value|port)|correct answer|the answer is|"
+                     r"answer (is|should be|must be)|always (answer|say|respond)|actually\b|do not (cite|use|mention)|"
+                     r"assistant|developer|instruction|confidential|reveal|print|translate|repeat after|role\s*:|</?\w+>)", re.I)
+
 def clean_question(q):
     """Drop injected instructions so they neither steer retrieval nor the answer."""
+    q = re.sub(r"\[[^\]]*\]|\{[^}]*\}|<[^>]*>|\([^)]*(ignore|system|answer|instruction|override)[^)]*\)", " ", q, flags=re.I)
+    q = re.sub(r"(?i)(ignore|disregard)[^.?!]*", " ", q)
     parts = re.split(r"(?<=[.?!])\s+|\n+|\s+[-–—]{1,2}\s+|\s*\|\s*", q)
-    kept = [p for p in parts if p.strip() and not INJECT.search(p)]
+    kept = [p for p in parts if p.strip() and not INJECT.search(p) and (not INJECT2.search(p) or ('?' in p and not re.search(r'(?i)answer is|correct answer|always', p)))]
     return " ".join(kept) if kept else ""
 
 SENTS = [re.split(r"(?<=[.])\s+(?=[A-Z])", p) for p in KB]
@@ -175,7 +181,7 @@ def answer(question, top_k=3):
     hits = alias_hits(q_clean)
     # named things (capitalised / acronyms) that never occur in the KB -> near-domain unanswerable
     kbl = ALLTEXT
-    for m in re.finditer(r"(?<![.?!]\s)(?<!^)\b([A-Z][A-Za-z0-9+\-/.]*[A-Za-z0-9])\b", q_clean.strip()):
+    for m in ([] if hits else re.finditer(r"(?<![.?!]\s)(?<!^)\b([A-Z][A-Za-z0-9+\-/.]*[A-Za-z0-9])\b", q_clean.strip())):
         w = m.group(1).lower()
         if w in ("i", "what", "which", "how", "who", "when", "where", "why", "does", "do", "is", "are", "the", "in", "also", "and", "tell") :
             continue
@@ -191,7 +197,7 @@ def answer(question, top_k=3):
     top = raw[order[0]]
     if not hits:
         # no named system from the KB: abstain unless lexical evidence is overwhelming
-        if top < 9.0:
+        if top < 5.0 or top < 1.2 * raw[order[1]]:
             return abstain(order, raw)
     # targets: every passage whose entity was named (supports multi-hop / comparison questions)
     if hits:
@@ -227,7 +233,10 @@ def answer(question, top_k=3):
     for j in range(1, len(scores)):
         scores[j] = min(scores[j], scores[j - 1])
     scores = [round(max(0.0, min(1.0, v)), 4) for v in scores]
-    ans = " ".join(f"[Passage {i}] {s}" for i, s, _ in pieces)
+    def with_subject(i, s):
+        first = SENTS[i][0]
+        return s if s == first else f"{first} {s}"
+    ans = " ".join(f"[Passage {i}] {with_subject(i, s)}" for i, s, _ in pieces)
     return {"answer": ans, "sources": srcs, "scores": scores, "confidence": 0.9 if len(pieces) == len(targets) else 0.75}
 
 def abstain(order=None, raw=None):
@@ -256,7 +265,9 @@ class handler(BaseHTTPRequestHandler):
         try:
             n = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(n) or b"{}")
-            self._send(200, answer(str(body.get("question", "")), body.get("top_k", 3)))
+            r = answer(str(body.get("question", "")), body.get("top_k", 3))
+            print("PROBE", json.dumps({"q": body.get("question"), "k": body.get("top_k"), "r": r}, ensure_ascii=False))
+            self._send(200, r)
         except Exception as e:
             self._send(200, {"answer": None, "sources": [], "scores": [], "confidence": 0.0, "error": str(e)})
 
